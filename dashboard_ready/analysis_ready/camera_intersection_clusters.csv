@@ -1,0 +1,5 @@
+﻿intersection_cluster_id,camera_count,mean_osm_intersection_density_per_km2,mean_osm_dead_end_ratio,mean_road_class_entropy,mean_landometer_intersection_density,mean_landometer_four_way_ratio_pct,dominant_district_archetype,method
+1,11,57.8745,0.211,0.8237,72.33,9.4,Collector Spine,KMeans on standardized OSM intersection/road metrics and district RoadDNA archetype shares
+2,30,105.4242,0.1858,1.1801,111.3947,9.8467,Collector Spine,KMeans on standardized OSM intersection/road metrics and district RoadDNA archetype shares
+3,51,117.9369,0.247,0.9425,129.3616,6.5882,Soi Maze,KMeans on standardized OSM intersection/road metrics and district RoadDNA archetype shares
+4,6,142.6028,0.1969,0.832,184.71,18.1,Collector Spine,KMeans on standardized OSM intersection/road metrics and district RoadDNA archetype shares

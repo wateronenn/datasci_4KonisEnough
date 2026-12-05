@@ -277,6 +277,15 @@ if __name__ == '__main__':
     traffic = traffic_data()
     events, type_names = events_data()
     watch = accident_watch_data(cameras)
+    enriched = {r['camera_id']: r for r in read('camera_dimension.csv')}
+    for cam in cameras:
+        row = enriched[cam['id']]
+        score = watch['scores'][cam['id']]
+        context = dict(district=row['district'], type=row['landometer_dominant_archetype'],
+                       share=number(row['landometer_dominant_share_pct']),
+                       group=row['intersection_cluster_id'], score=score['score'])
+        cam['roadContext'] = context
+        score['roadContext'] = context
     frame_count, frame_coverage, first_capture, last_capture = frame_data([camera['id'] for camera in cameras])
     starts = incident_starts(first_capture, last_capture)
     traffic_days = defaultdict(list)

@@ -167,6 +167,14 @@ def explorer_html(asset_versions: tuple[int, ...]) -> str:
     app = (DIST / "app.js").read_text(encoding="utf-8")
     for original, updated in PAGE_SCRIPT:
         app = app.replace(original, updated, 1)
+    app = app.replace('...locations].join(" · ") + coordinates',
+        '...locations].join(" · ") + coordinates + (camera.roadContext ? '
+        '` · District: ${camera.roadContext.district} · ${camera.roadContext.type} '
+        '${camera.roadContext.share}% · Road cluster ${camera.roadContext.group || "—"} '
+        '· Watch ${camera.roadContext.score}/100` : "")')
+    app = app.replace("openCamera(camera.id)), camera.name,",
+        "openCamera(camera.id)), [camera.name, camera.roadContext?.district, "
+        "camera.roadContext?.type].filter(Boolean).join(' · '),")
     bundles = sorted((DIST / "data").glob("*/*.js"))
     data = "window.CCTV_CONTENT = Object.create(null);\n" + "\n".join(
         bundle.read_text(encoding="utf-8") for bundle in bundles

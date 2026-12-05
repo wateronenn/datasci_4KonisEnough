@@ -1,0 +1,35 @@
+CCTV observation processing report
+===================================
+Input file: C:\cedt\y2\datasci\project\camera_observations.csv
+Input rows: 61,319
+Duplicate image paths removed: 0
+Rows written to clean file: 61,319
+Unique cameras: 100
+Valid records: 61,319
+Analysis-eligible records: 60,796
+Rows excluded from traffic metrics: 523
+Capture range: 2026-08-25T06:00:00+07:00 to 2026-08-31T21:01:19+07:00
+Zero-vehicle detections: 11,024
+Zero detections with expected blank confidence: 11,024
+
+Validation issue counts (overlap is possible):
+  missing_image_path: 0
+  camera_unmatched: 0
+  invalid_timestamp: 0
+  invalid_coordinates: 0
+  missing_vehicle_counts: 0
+  negative_vehicle_count: 0
+  vehicle_count_sum_mismatch: 0
+  detector_not_completed: 0
+  image_read_error: 0
+  invalid_detection_confidence: 0
+
+Original image quality flags:
+  ok: 60,796
+  possibly_blurry: 513
+  possibly_dark: 10
+
+Notes:
+  - Rows with quality flags are retained in the clean file but excluded from traffic metrics.
+  - A blank mean_detection_confidence is expected when vehicle_count is zero.
+  - relative_congestion_score ranks hourly mean counts within each camera; it is not an absolute cross-camera score.

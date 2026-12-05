@@ -103,6 +103,7 @@ def traffic_data():
         row['camera_id'], hour(row['hour_bangkok']), int(row['total_images']), int(float(row['usable_images'] or 0)),
         number(row['mean_vehicle_count']), number(row['median_vehicle_count']), number(row['relative_congestion_score']),
         int(row['flagged_images']),
+        *[number(row[f'mean_{vehicle}_count']) for vehicle in ('car', 'motorcycle', 'bus', 'truck')],
     ] for row in read('camera_hourly_summary.csv')]
 
 

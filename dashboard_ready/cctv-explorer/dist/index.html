@@ -70,7 +70,7 @@
           <div class="capture-heading"><h3>Captures this hour</h3><span id="capture-count"></span></div>
           <div id="captures" class="captures" aria-label="Capture times"></div>
           <div class="frame-info"><span id="capture-details"></span><span id="capture-quality"></span></div>
-          <div class="frame-actions"><a class="button primary" id="open-frame" target="_blank" rel="noopener" hidden>Open original</a><button class="button" type="button" id="copy-frame"><svg><use href="#i-copy"/></svg>Copy path</button></div>
+          <div class="frame-actions"><button class="button primary" id="frame-play" type="button" disabled>Play timelapse</button><a class="button" id="open-frame" target="_blank" rel="noopener" hidden>Open original</a><button class="button" type="button" id="copy-frame"><svg><use href="#i-copy"/></svg>Copy path</button></div>
           <p id="image-message" class="message" role="status" hidden></p>
         </section>
       </div>
@@ -81,8 +81,8 @@
       <header class="page-heading"><div><p class="dataset">camera_hourly_summary.csv</p><h1>Hourly traffic</h1><p>Explore vehicle counts per usable frame across the observed hours.</p></div><div class="heading-stat"><strong id="traffic-records">—</strong><span>camera-hours</span></div></header>
       <div class="hourly-controls"><div class="filters"><label>Date<select id="traffic-date"></select></label><label>Time<select id="traffic-hour"></select></label><label>Camera trend<select id="traffic-camera"></select></label></div><div class="playback-slot" id="traffic-playback-slot"><div class="hour-playback" id="hour-playback" hidden><button class="button primary" id="hour-play" type="button">Play</button><label for="hour-scrubber">Timelapse</label><input id="hour-scrubber" type="range" min="0" value="0"><output id="hour-playback-time" for="hour-scrubber" aria-live="off"></output></div></div></div>
       <div class="stats" id="traffic-stats"></div>
-      <div class="analysis-grid"><div class="map-slot" id="traffic-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2>Mean vehicles per frame</h2><p id="traffic-caption"></p></div></header><div class="chart"><canvas id="traffic-chart" role="img" aria-label="Line chart showing mean vehicles per usable frame by hour. The table below lists values."></canvas></div></section></div>
-      <section class="card wide-card"><header class="card-head"><div><h2>Hourly values</h2><p>Use an hour to browse frames for the selected camera.</p></div></header><div class="table-scroll"><table><thead><tr><th>Hour</th><th>Cameras</th><th>Frames</th><th>Usable frames</th><th>Mean vehicles</th></tr></thead><tbody id="traffic-table"></tbody></table></div></section>
+      <div class="analysis-grid"><div class="map-slot" id="traffic-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2>Mean vehicles per frame</h2><p id="traffic-caption"></p></div></header><div class="map-legend" id="traffic-legend" aria-label="Vehicle types"></div><div class="chart"><canvas id="traffic-chart" role="img" aria-label="Hourly means per usable frame for all vehicles, cars, motorcycles, and trucks. The table below lists values."></canvas></div></section></div>
+      <section class="card wide-card"><header class="card-head"><div><h2>Hourly values</h2><p>Use an hour to browse frames for the selected camera.</p></div></header><div class="table-scroll"><table><thead><tr><th>Hour</th><th>Cameras</th><th>Frames</th><th>Usable frames</th><th>Mean vehicles</th><th>Mean cars</th><th>Mean motorcycles</th><th>Mean trucks</th></tr></thead><tbody id="traffic-table"></tbody></table></div></section>
     </section>
 
     <section id="cameras" class="view" hidden>

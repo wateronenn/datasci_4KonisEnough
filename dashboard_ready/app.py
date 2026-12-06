@@ -2,14 +2,15 @@
 
 from base64 import b64encode
 from mimetypes import guess_type
+from os import getenv
 from pathlib import Path, PurePosixPath
 from re import IGNORECASE, sub
 
 import streamlit as st
 
 
-DIST = Path(__file__).resolve().parent / "cctv-explorer" / "dist"
-IMAGE_ROOT = Path(__file__).resolve().parents[1] / "cctv_images"
+APP_DIR = Path(__file__).resolve().parent
+DIST = APP_DIR / "cctv-explorer" / "dist"
 TITLE = "Bangkok CCTV Explorer"
 
 FRAME_LOADER = """
@@ -96,6 +97,11 @@ document.querySelectorAll('.brand, .tabs a, .skip').forEach((link) => {
 
 # Apply Streamlit-only controls and copy to the existing Explorer markup.
 PAGE_MARKUP = (
+    (
+        '<label>Hour<select id="frame-hour"></select></label>',
+        '<label class="frame-time"><span>Time <output id="frame-hour-time" for="frame-hour"></output></span>'
+        '<input id="frame-hour" type="range" min="0" step="1" aria-label="Frame time, Bangkok time"></label>',
+    ),
     ('      <a class="brand" href="#frames"><span><svg><use href="#i-camera"/></svg></span> Bangkok CCTV Explorer</a>\n',
      '      <a class="brand" href="#watch"><span><svg><use href="#i-camera"/></svg></span> Bangkok CCTV Explorer</a>\n'),
     ('      <a href="#frames" aria-current="page"><svg><use href="#i-camera"/></svg>Frame index</a>\n',
@@ -112,10 +118,109 @@ PAGE_MARKUP = (
      '    <section id="watch" class="view">\n'),
 )
 
+FRAME_DAY_PLAYBACK = """
+  framePlayButton.addEventListener('click', async () => {
+    if (framePlaybackRun) {
+      stopFrameTimelapse();
+      return;
+    }
+    if (frameDayCaptures.length < 2) return;
+
+    const run = Symbol();
+    framePlaybackRun = run;
+    syncFramePlayButton();
+    try {
+      while (framePlaybackRun === run && nextFrame < frameDayCaptures.length) {
+        const { hour, index } = frameDayCaptures[nextFrame++];
+        if (state.hour === hour) {
+          await chooseCapture(index);
+        } else {
+          state.hour = hour;
+          await updateFrames(index);
+        }
+        if (framePlaybackRun === run && nextFrame < frameDayCaptures.length) {
+          await new Promise(resolve => setTimeout(resolve, frameIntervalMs));
+        }
+      }
+    } finally {
+      if (framePlaybackRun === run) stopFrameTimelapse(true);
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopFrameTimelapse();
+  });
+"""
+
 PAGE_SCRIPT = (
     (
+        "  choices('frame-hour', hourOptions, state.hour);",
+        "  const frameSlider = byId('frame-hour');\n"
+        "  frameSlider.max = Math.max(0, availableHours.length - 1);\n"
+        "  frameSlider.disabled = availableHours.length < 2;",
+    ),
+    (
+        "    byId('frame-hour').value = state.hour;",
+        "    frameSlider.value = Math.max(0, availableHours.indexOf(state.hour));\n"
+        "    const frameTime = timeLabel(state.hour);\n"
+        "    setText('frame-hour-time', frameTime);\n"
+        "    frameSlider.setAttribute('aria-valuetext', frameTime);",
+    ),
+    (
+        "  byId('frame-hour').addEventListener('change', (event) => setHour(event.target.value, updateFrames));",
+        """  frameSlider.addEventListener('input', () => {
+    setHour(availableHours[Number(frameSlider.value)], updateFrames);
+  });
+  frameSlider.addEventListener('wheel', (event) => {
+    if (document.activeElement !== frameSlider || frameSlider.disabled || !event.deltaY) return;
+    const next = Number(frameSlider.value) + Math.sign(event.deltaY);
+    if (next < 0 || next >= availableHours.length) return;
+    event.preventDefault();
+    setHour(availableHours[next], updateFrames);
+  }, { passive: false });""",
+    ),
+    (
+        "  let framePlaybackRun = null;",
+        "  let framePlaybackRun = null;\n  let frameDayCaptures = [];\n  let nextFrame = 0;",
+    ),
+    (
+        "framePlayButton.disabled = frameRows.length < 2;",
+        "framePlayButton.disabled = frameDayCaptures.length < 2;",
+    ),
+    (
+        "  function stopFrameTimelapse() {\n    framePlaybackRun = null;",
+        "  function stopFrameTimelapse(reset = false) {\n    framePlaybackRun = null;\n"
+        "    if (reset || nextFrame >= frameDayCaptures.length) nextFrame = 0;",
+    ),
+    (
+        "  async function updateFrames() {\n    stopFrameTimelapse();",
+        "  async function updateFrames(captureIndex) {\n"
+        "    if (captureIndex === undefined) {\n"
+        "      frameDayCaptures = [];\n"
+        "      stopFrameTimelapse(true);\n"
+        "    }",
+    ),
+    (
+        "    framePrefixes = cameraFrames.prefixes;",
+        "    if (captureIndex === undefined) {\n"
+        "      frameDayCaptures = availableHours.flatMap(hour =>\n"
+        "        (cameraFrames.groups[dayHour(hour)] || []).map((_, index) => ({ hour, index }))\n"
+        "      );\n"
+        "    }\n"
+        "    framePrefixes = cameraFrames.prefixes;",
+    ),
+    (
+        "        stopFrameTimelapse();\n        chooseCapture(index);",
+        "        stopFrameTimelapse(true);\n        chooseCapture(index);",
+    ),
+    (
+        "    chooseCapture(Math.max(0, firstUsable));",
+        "    return chooseCapture(captureIndex ?? Math.max(0, firstUsable));",
+    ),
+    ("setText('frame-camera-title', camera.name);",
+     "setText('frame-camera-title', camera.location?.trim() || `CCTV ${camera.id}`);"),
+    (
         '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n',
-        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n'
+        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.location?.trim() || "—"}`;\n'
         '  const cameraTooltip = (camera) => {\n'
         '    const coordinates = [camera.lat, camera.lon].every(Number.isFinite)\n'
         '      ? ` · ${camera.lat.toFixed(5)}, ${camera.lon.toFixed(5)}` : "";\n'
@@ -166,7 +271,14 @@ def explorer_html(asset_versions: tuple[int, ...]) -> str:
     html = html.replace('<script src="app.js" defer></script>', "")
 
     catalog = (DIST / "data" / "catalog.js").read_text(encoding="utf-8")
+    catalog += """\nfor (const camera of window.CCTV_CATALOG.cameras) {
+  const location = String(camera.location || '').trim();
+  camera.name = camera.location = /[ก-๙]/u.test(location) ? location : `กล้อง CCTV ${camera.id}`;
+}"""
     app = (DIST / "app.js").read_text(encoding="utf-8")
+    playback_start = app.index("  framePlayButton.addEventListener('click', async () => {")
+    playback_end = app.index("  byId('attach-images').hidden", playback_start)
+    app = app[:playback_start] + FRAME_DAY_PLAYBACK + app[playback_end:]
     for original, updated in PAGE_SCRIPT:
         app = app.replace(original, updated, 1)
     app = app.replace("openCamera(camera.id)), camera.name,",
@@ -194,27 +306,41 @@ def explorer_html(asset_versions: tuple[int, ...]) -> str:
     return html.replace("</body>", scripts + "</body>", 1)
 
 
+def image_roots() -> tuple[Path, ...]:
+    """Use the configured folder, or look beside the dashboard and its parent."""
+    configured = getenv("CCTV_IMAGE_ROOT")
+    if configured:
+        return (Path(configured).expanduser(),)
+    return (
+        APP_DIR.parent / "cctv_images",
+        APP_DIR / "cctv_images",
+        APP_DIR.parent / "raw_images" / "cctv_images",
+        APP_DIR / "raw_images" / "cctv_images",
+    )
+
+
 def read_frame(indexed_path: str) -> dict[str, str] | None:
-    """Resolve the frame index's archive path against the local image folder."""
-    if "\\" in indexed_path:
-        return None
-    parts = PurePosixPath(indexed_path).parts
+    """Open an indexed image from the corresponding local camera folder."""
+    parts = PurePosixPath(indexed_path.replace("\\", "/")).parts
     if parts[:1] == ("raw_images",):
         parts = parts[1:]
-    if len(parts) != 3 or parts[0] != "cctv_images" or not parts[1].isdigit():
+    if len(parts) != 3 or parts[0] != "cctv_images" or not parts[1].isdigit() or ":" in parts[2]:
         return None
 
-    try:
-        root = IMAGE_ROOT.resolve()
-        image = root.joinpath(*parts[1:]).resolve(strict=True)
-        mime = guess_type(image.name)[0]
-        if not image.is_relative_to(root / parts[1]) or mime not in {"image/jpeg", "image/png", "image/webp"}:
-            return None
-        payload = b64encode(image.read_bytes()).decode("ascii")
-    except (OSError, ValueError):
+    camera, filename = parts[1:]
+    mime = guess_type(filename)[0]
+    if mime not in {"image/jpeg", "image/png", "image/webp"}:
         return None
-    return {"mime": mime, "payload": payload}
-
+    for candidate in image_roots():
+        try:
+            root = candidate.resolve()
+            image = (root / camera / filename).resolve(strict=True)
+            if not image.is_relative_to(root / camera) or not image.is_file():
+                continue
+            return {"mime": mime, "payload": b64encode(image.read_bytes()).decode("ascii")}
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return None
 
 def main() -> None:
     st.set_page_config(page_title=TITLE, layout="wide", initial_sidebar_state="collapsed")

@@ -230,6 +230,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   byId('watch-priority').addEventListener('change',updateWatch);
   function showView(scroll = false) {
     stopPlayback();
+    stopFrameTimelapse();
     state.view = currentView();
     for (const id of mainViews) byId(id).hidden = id !== state.view;
     const slot = byId(`${state.view}-map-slot`);
@@ -639,6 +640,41 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   let localFiles = new Map();
   const frameImage = byId('frame-image');
   const imageInput = byId('image-folder');
+  const framePlayButton = byId('frame-play');
+  const frameIntervalMs = 800;
+  let framePlaybackRun = null;
+
+  function syncFramePlayButton() {
+    framePlayButton.disabled = frameRows.length < 2;
+    framePlayButton.textContent = framePlaybackRun ? 'Pause timelapse' : 'Play timelapse';
+  }
+
+  function stopFrameTimelapse() {
+    framePlaybackRun = null;
+    syncFramePlayButton();
+  }
+
+  framePlayButton.addEventListener('click', async () => {
+    if (framePlaybackRun) {
+      stopFrameTimelapse();
+      return;
+    }
+    if (frameRows.length < 2) return;
+
+    const run = Symbol();
+    framePlaybackRun = run;
+    syncFramePlayButton();
+    const start = state.capture === frameRows.length - 1 ? 0 : state.capture;
+    try {
+      for (let index = start; framePlaybackRun === run && index < frameRows.length; index++) {
+        await chooseCapture(index);
+        if (framePlaybackRun !== run || index === frameRows.length - 1) break;
+        await new Promise(resolve => setTimeout(resolve, frameIntervalMs));
+      }
+    } finally {
+      if (framePlaybackRun === run) stopFrameTimelapse();
+    }
+  });
   byId('attach-images').hidden = local;
 
   function showMessage(value) {
@@ -646,7 +682,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     byId('image-message').hidden = !value;
   }
 
-  function chooseCapture(index, status, help) {
+  async function chooseCapture(index, status, help) {
     state.capture = index;
     for (const [position, button] of [...byId('captures').children].entries()) {
       button.setAttribute('aria-pressed', String(position === index));
@@ -671,42 +707,54 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       setText('frame-help', help ?? 'Choose a different hour or camera.');
       return;
     }
-    let source;
-    if (local) {
-      source = new URL('../../' + framePath.split('/').map(encodeURIComponent).join('/'), location.href).href;
-    } else {
-      const file = localFiles.get(framePath.split('/').at(-1));
-      if (!file) {
-        setText('frame-status', localFiles.size ? 'Frame missing from attached folder' : 'Original image is on your device');
-        setText('frame-help', 'Attach the raw_images folder to preview and open this capture.');
-        return;
-      }
-      blobUrl = URL.createObjectURL(file);
-      source = blobUrl;
-    }
     setText('frame-status', 'Loading original frame');
     setText('frame-help', '');
+    let source;
+    const file = localFiles.get(framePath.split('/').at(-1));
+    if (file) {
+      blobUrl = URL.createObjectURL(file);
+      source = blobUrl;
+    } else if (window.loadCctvFrame) {
+      const image = await window.loadCctvFrame(framePath);
+      if (token !== previewToken) return;
+      if (!image) {
+        setText('frame-status', 'Image missing from the local CCTV folder');
+        setText('frame-help', 'Check cctv_images or attach the folder containing this capture.');
+        return;
+      }
+      blobUrl = URL.createObjectURL(image);
+      source = blobUrl;
+    } else if (local) {
+      source = new URL('../../' + framePath.split('/').map(encodeURIComponent).join('/'), location.href).href;
+    } else {
+      setText('frame-status', localFiles.size ? 'Frame missing from attached folder' : 'Original image is on your device');
+      setText('frame-help', 'Attach the cctv_images folder to preview and open this capture.');
+      return;
+    }
     const capture = `${state.day} ${state.hour}:${row[0]}`;
     const label = `CCTV ${state.camera}, ${capture} Bangkok time`;
-    const pending = new Image();
-    pending.onload = () => {
-      if (token !== previewToken) return;
-      frameImage.alt = label;
-      frameImage.src = source;
-      frameImage.hidden = false;
-      byId('frame-placeholder').hidden = true;
-      original.href = source;
-      original.hidden = false;
-    };
-    pending.onerror = () => {
-      if (token !== previewToken) return;
+    const loaded = await new Promise(resolve => {
+      const pending = new Image();
+      pending.onload = () => resolve(true);
+      pending.onerror = () => resolve(false);
+      pending.src = source;
+    });
+    if (token !== previewToken) return;
+    if (!loaded) {
       setText('frame-status', 'Original image could not be opened');
       setText('frame-help', 'Check that the indexed image file is available at the saved path.');
-    };
-    pending.src = source;
+      return;
+    }
+    frameImage.alt = label;
+    frameImage.src = source;
+    frameImage.hidden = false;
+    byId('frame-placeholder').hidden = true;
+    original.href = source;
+    original.hidden = false;
   }
 
   async function updateFrames() {
+    stopFrameTimelapse();
     const request = ++frameRequest;
     const camera = cameraById.get(state.camera);
     byId('frame-date').value = state.day;
@@ -720,6 +768,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     const path = `frames/${camera.id}`;
     if (!content[path]) {
       frameRows = [];
+      syncFramePlayButton();
       byId('timeline-hours').replaceChildren();
       byId('captures').replaceChildren();
       setText('capture-count', 'Loading…');
@@ -738,11 +787,15 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     if (request !== frameRequest || state.view !== 'frames') return;
     framePrefixes = cameraFrames.prefixes;
     frameRows = cameraFrames.groups[dayHour()] || [];
+    syncFramePlayButton();
     setText('capture-count', `${frameRows.length} ${frameRows.length === 1 ? 'frame' : 'frames'}`);
     byId('captures').replaceChildren(...frameRows.map((frame, index) => {
       const button = element('button', `${state.hour}:${frame[0]}`);
       button.type = 'button';
-      button.addEventListener('click', () => chooseCapture(index));
+      button.addEventListener('click', () => {
+        stopFrameTimelapse();
+        chooseCapture(index);
+      });
       return button;
     }));
     byId('timeline-hours').replaceChildren(...availableHours.map((hour) => {
@@ -767,6 +820,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   byId('attach-images').addEventListener('click', () => imageInput.click());
   imageInput.addEventListener('change', () => {
     if (!imageInput.files.length) return;
+    stopFrameTimelapse();
     localFiles = new Map([...imageInput.files].filter((file) => /\.(jpe?g|png|webp)$/i.test(file.name)).map((file) => [file.name, file]));
     showMessage(`${whole.format(localFiles.size)} local images attached.`);
     chooseCapture(state.capture);
@@ -837,10 +891,18 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     ctx.clearRect(0, 0, width, height);
   }
 
+  const trafficSeries = [
+    { key: 'mean', label: 'All vehicles', color: '#2451d7' },
+    { key: 'cars', label: 'Cars', color: '#d98b73' },
+    { key: 'motorcycles', label: 'Motorcycles', color: '#319587' },
+    { key: 'trucks', label: 'Trucks', color: '#a185c9' }
+  ];
+  const vehicleTypes = trafficSeries.slice(1);
+
   function prepareTraffic(datasets) {
     const snapshots = new Map([WHOLE_DAY, ...availableHours].map((hour) => [hour, new Map()]));
     for (const rows of datasets) {
-      for (const [camera, timestamp, count, usable, mean] of rows) {
+      for (const [camera, timestamp, count, usable, mean, , , , cars, motorcycles, , trucks] of rows) {
         for (const hour of [WHOLE_DAY, timestamp.slice(-2)]) {
           const snapshot = snapshots.get(hour);
           if (!snapshot.has(camera)) snapshot.set(camera, { count: 0, usable: 0, vehicles: 0 });
@@ -848,6 +910,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
           totals.count += count;
           totals.usable += usable;
           totals.vehicles += (mean ?? 0) * usable;
+          const means = { cars, motorcycles, trucks };
+          for (const { key } of vehicleTypes) {
+            if (!Number.isFinite(means[key]) || !usable) continue;
+            totals[key] ??= { count: 0, usable: 0 };
+            totals[key].count += means[key] * usable;
+            totals[key].usable += usable;
+          }
         }
       }
     }
@@ -860,7 +929,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     const count = rows.reduce((sum, row) => sum + row.count, 0);
     const usable = rows.reduce((sum, row) => sum + row.usable, 0);
     const mean = usable ? rows.reduce((sum, row) => sum + row.vehicles, 0) / usable : null;
-    return { hour, cameras: rows.length, count, usable, mean };
+    const point = { hour, cameras: rows.length, count, usable, mean };
+    for (const { key } of vehicleTypes) {
+      const classUsable = rows.reduce((sum, row) => sum + (row[key]?.usable ?? 0), 0);
+      const classCount = rows.reduce((sum, row) => sum + (row[key]?.count ?? 0), 0);
+      point[key] = classUsable ? classCount / classUsable : null;
+    }
+    return point;
   }
 
   const trafficChart = byId('traffic-chart');
@@ -877,22 +952,25 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       ctx.fillStyle = '#e7eeff';
       ctx.fillRect(xAt(selected) - band / 2, plot.top, band, plot.bottom - plot.top);
     }
-    ctx.strokeStyle = '#2451d7';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    let continued = false;
-    trafficPoints.forEach((point, index) => {
-      if (point.mean == null) { continued = false; return; }
-      if (continued) ctx.lineTo(xAt(index), yAt(point.mean));
-      else ctx.moveTo(xAt(index), yAt(point.mean));
-      continued = true;
-    });
-    ctx.stroke();
-    ctx.fillStyle = '#2451d7';
-    trafficPoints.forEach((point, index) => {
-      if (point.mean == null) return;
-      ctx.beginPath(); ctx.arc(xAt(index), yAt(point.mean), 3.7, 0, Math.PI * 2); ctx.fill();
-    });
+    for (const { key, color } of trafficSeries) {
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.lineWidth = key === 'mean' ? 2.6 : 2.2;
+      ctx.beginPath();
+      let continued = false;
+      trafficPoints.forEach((point, index) => {
+        if (point[key] == null) { continued = false; return; }
+        if (continued) ctx.lineTo(xAt(index), yAt(point[key]));
+        else ctx.moveTo(xAt(index), yAt(point[key]));
+        continued = true;
+      });
+      ctx.stroke();
+      trafficPoints.forEach((point, index) => {
+        if (point[key] == null) return;
+        ctx.beginPath();
+        ctx.arc(xAt(index), yAt(point[key]), key === 'mean' ? 3.7 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
   }
 
   function renderTraffic({ snapshots }) {
@@ -903,9 +981,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     const trafficCamera = state.trafficCamera === 'all' ? 'All cameras' : cameraLabel(cameraById.get(state.trafficCamera));
     statCards('traffic-stats', [['Captured frames', display(count, whole)], ['Usable frames', display(usable, whole)], ['Mean per usable frame', display(mean)]]);
     setText('traffic-caption', `${trafficCamera} · ${periodLabel()}`);
+    byId('traffic-legend').replaceChildren(
+      ...trafficSeries.map(({ label, color }) => mapLegendItem(label, color))
+    );
     pushRow('traffic-table', trafficPoints.map((point) => ({ cells: [
       tableLink(timeLabel(point.hour), () => openCamera(state.trafficCamera === 'all' ? state.camera : state.trafficCamera, point.hour)),
-      point.cameras, display(point.count, whole), display(point.usable, whole), display(point.mean),
+      point.cameras, display(point.count, whole), display(point.usable, whole),
+      ...trafficSeries.map(({ key }) => display(point[key])),
     ], highlighted: point.hour === state.hourlyHour })));
     drawTraffic();
   }
@@ -1134,7 +1216,12 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     }, 800);
     syncPlayback();
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlayback(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopPlayback();
+      stopFrameTimelapse();
+    }
+  });
 
   window.addEventListener('hashchange', () => showView(true));
   showView();

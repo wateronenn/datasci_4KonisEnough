@@ -113,14 +113,18 @@ PAGE_MARKUP = (
 )
 
 PAGE_SCRIPT = (
+    ("setText('frame-camera-title', camera.name);",
+     "setText('frame-camera-title', camera.location?.trim() || `CCTV ${camera.id}`);"),
     (
         '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n',
-        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n'
+        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.location?.trim() || "—"}`;\n'
         '  const cameraTooltip = (camera) => {\n'
-        '    const locations = [...new Set([camera.name, camera.location].filter(Boolean))];\n'
         '    const coordinates = [camera.lat, camera.lon].every(Number.isFinite)\n'
         '      ? ` · ${camera.lat.toFixed(5)}, ${camera.lon.toFixed(5)}` : "";\n'
-        '    return [`CCTV ${camera.id}`, ...locations].join(" · ") + coordinates;\n'
+        '    const context = camera.roadContext;\n'
+        '    const roadDetails = context ? ` · District: ${context.district} · ${context.type} ${context.share}%`\n'
+        '      + ` · Road cluster ${context.group || "—"} · Watch ${context.score}/100` : "";\n'
+        '    return [`CCTV ${camera.id}`, camera.location].filter(Boolean).join(" · ") + coordinates + roadDetails;\n'
         '  };\n',
     ),
     ('pin.title = cameraLabel(camera);', 'pin.title = cameraTooltip(camera);'),
@@ -164,14 +168,13 @@ def explorer_html(asset_versions: tuple[int, ...]) -> str:
     html = html.replace('<script src="app.js" defer></script>', "")
 
     catalog = (DIST / "data" / "catalog.js").read_text(encoding="utf-8")
+    catalog += """\nfor (const camera of window.CCTV_CATALOG.cameras) {
+  const location = String(camera.location || '').trim();
+  camera.name = camera.location = /[ก-๙]/u.test(location) ? location : `กล้อง CCTV ${camera.id}`;
+}"""
     app = (DIST / "app.js").read_text(encoding="utf-8")
     for original, updated in PAGE_SCRIPT:
         app = app.replace(original, updated, 1)
-    app = app.replace('...locations].join(" · ") + coordinates',
-        '...locations].join(" · ") + coordinates + (camera.roadContext ? '
-        '` · District: ${camera.roadContext.district} · ${camera.roadContext.type} '
-        '${camera.roadContext.share}% · Road cluster ${camera.roadContext.group || "—"} '
-        '· Watch ${camera.roadContext.score}/100` : "")')
     app = app.replace("openCamera(camera.id)), camera.name,",
         "openCamera(camera.id)), [camera.name, camera.roadContext?.district, "
         "camera.roadContext?.type].filter(Boolean).join(' · '),")

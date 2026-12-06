@@ -1,5 +1,7 @@
 # Bangkok CCTV Explorer
 
+![Bangkok CCTV Explorer data workflow from raw sources to dashboard views](CCTV_workflow.png)
+
 The Explorer combines archived Bangkok CCTV images, vehicle counts, OpenStreetMap road features, Landometer RoadDNA district profiles, and Longdo traffic reports. Dates and hours are shown in Bangkok time (UTC+7).
 
 ## Run the Streamlit app

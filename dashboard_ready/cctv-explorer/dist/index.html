@@ -23,23 +23,30 @@
   <a class="skip" href="#content">Skip to dataset view</a>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a class="brand" href="#frames"><span><svg><use href="#i-camera"/></svg></span> Bangkok CCTV Explorer</a>
+      <a class="brand" href="#watch"><span><svg><use href="#i-camera"/></svg></span> Bangkok CCTV Explorer</a>
       <p id="archive-range">Bangkok time · UTC+7</p>
     </div>
   </header>
   <div class="navigation">
     <nav class="shell tabs" aria-label="Datasets">
-      <a href="#frames" aria-current="page"><svg><use href="#i-camera"/></svg>Frame index</a>
+      <a href="#watch" aria-current="page"><svg><use href="#i-target"/></svg>Accident watch</a>
+      <a href="#frames"><svg><use href="#i-camera"/></svg>Frame index</a>
       <a href="#traffic"><svg><use href="#i-trend"/></svg>Hourly traffic</a>
       <a href="#cameras"><svg><use href="#i-road"/></svg>Camera &amp; road features</a>
       <a href="#events"><svg><use href="#i-event"/></svg>Hourly events</a>
-      <a href="#watch"><svg><use href="#i-target"/></svg>Accident watch</a>
     </nav>
   </div>
 
   <main class="shell" id="content" tabindex="-1">
     <p class="error" id="data-error" hidden>The datasets could not be loaded. Check that the data files are next to this page.</p>
-    <section id="frames" class="view">
+    <section id="watch" class="view">
+      <header class="page-heading"><div><p class="dataset">camera_accident_watch_score.csv</p><h1>Accident watch</h1><p>See where higher watch scores concentrate. Select a camera to inspect its score from 0 to 100.</p></div><div class="heading-stat"><strong id="watch-total"></strong><span>camera locations</span></div></header>
+      <div class="filters view-filters"><label>Priority<select id="watch-priority"><option value="all">All priorities</option><option value="high">High priority</option><option value="medium">Medium priority</option><option value="low">Low priority</option></select></label></div>
+      <div class="stats" id="watch-stats"></div>
+      <div class="frame-grid"><div class="map-slot" id="watch-map-slot"></div><section class="card" style="padding:16px"><header class="card-head"><div><h2 id="watch-camera"></h2><p id="watch-location"></p></div></header><div id="watch-breakdown"></div></section></div>
+      <section class="card wide-card"><header class="card-head"><div><h2>Camera ranking</h2><p>Choose a camera to inspect its score on the map.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Location</th><th>Score / 100</th><th>Priority</th></tr></thead><tbody id="watch-ranking"></tbody></table></div></section>
+    </section>
+    <section class="view" id="frames" hidden>
       <header class="page-heading"><div><p class="dataset">cctv_frame_index.csv</p><h1>Find a CCTV frame</h1><p>Choose a camera on the map, then browse its captures by date and hour.</p></div><div class="heading-stat"><strong id="archive-frames">—</strong><span>indexed frames</span></div></header>
       <div class="frame-grid">
         <div class="map-slot" id="frames-map-slot"><section class="card map-card" id="dataset-map" aria-labelledby="map-title">
@@ -55,7 +62,7 @@
 
         <section class="card viewer" aria-labelledby="frame-camera-title">
           <header class="card-head viewer-head"><div><p class="camera-code" id="frame-camera-id"></p><h2 id="frame-camera-title"></h2></div><button type="button" class="button" id="attach-images" hidden><svg><use href="#i-folder"/></svg>Attach images</button><input id="image-folder" type="file" webkitdirectory multiple hidden></header>
-          <div class="filters viewer-filters"><label>Date<select id="frame-date"></select></label><label class="frame-time"><span>Timelapse <output id="frame-hour-time" for="frame-hour"></output></span><input id="frame-hour" type="range" min="0" step="1"></label></div>
+          <div class="filters viewer-filters"><label>Date<select id="frame-date"></select></label><label>Hour<select id="frame-hour"></select></label></div>
           <div class="preview" id="frame-preview">
             <img id="frame-image" alt="" hidden>
             <div id="frame-placeholder" class="placeholder"><svg><use href="#i-camera"/></svg><strong id="frame-status">Loading frame index</strong><p id="frame-help"></p></div>
@@ -63,7 +70,7 @@
           <div class="capture-heading"><h3>Captures this hour</h3><span id="capture-count"></span></div>
           <div id="captures" class="captures" aria-label="Capture times"></div>
           <div class="frame-info"><span id="capture-details"></span><span id="capture-quality"></span></div>
-          <div class="frame-actions"><button id="frame-play" class="button primary" type="button" disabled>Play timelapse</button><a class="button" id="open-frame" target="_blank" rel="noopener" hidden>Open original</a><button class="button" type="button" id="copy-frame"><svg><use href="#i-copy"/></svg>Copy path</button></div>
+          <div class="frame-actions"><a class="button primary" id="open-frame" target="_blank" rel="noopener" hidden>Open original</a><button class="button" type="button" id="copy-frame"><svg><use href="#i-copy"/></svg>Copy path</button></div>
           <p id="image-message" class="message" role="status" hidden></p>
         </section>
       </div>
@@ -74,15 +81,15 @@
       <header class="page-heading"><div><p class="dataset">camera_hourly_summary.csv</p><h1>Hourly traffic</h1><p>Explore vehicle counts per usable frame across the observed hours.</p></div><div class="heading-stat"><strong id="traffic-records">—</strong><span>camera-hours</span></div></header>
       <div class="hourly-controls"><div class="filters"><label>Date<select id="traffic-date"></select></label><label>Time<select id="traffic-hour"></select></label><label>Camera trend<select id="traffic-camera"></select></label></div><div class="playback-slot" id="traffic-playback-slot"><div class="hour-playback" id="hour-playback" hidden><button class="button primary" id="hour-play" type="button">Play</button><label for="hour-scrubber">Timelapse</label><input id="hour-scrubber" type="range" min="0" value="0"><output id="hour-playback-time" for="hour-scrubber" aria-live="off"></output></div></div></div>
       <div class="stats" id="traffic-stats"></div>
-      <div class="analysis-grid"><div class="map-slot" id="traffic-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2>Mean vehicles per frame</h2><p id="traffic-caption"></p></div></header><div class="traffic-legend" id="traffic-legend"></div><div class="chart"><canvas id="traffic-chart" role="img" aria-label="Hourly mean cars, motorcycles, buses, and trucks per usable frame. The table below lists values."></canvas></div></section></div>
-      <section class="card wide-card"><header class="card-head"><div><h2>Hourly values</h2><p>Use an hour to browse frames for the selected camera.</p></div></header><div class="table-scroll"><table><thead><tr><th>Hour</th><th>Cameras</th><th>Frames</th><th>Usable frames</th><th>Mean vehicles</th><th>Mean cars</th><th>Mean motorcycles</th><th>Mean buses</th><th>Mean trucks</th></tr></thead><tbody id="traffic-table"></tbody></table></div></section>
+      <div class="analysis-grid"><div class="map-slot" id="traffic-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2>Mean vehicles per frame</h2><p id="traffic-caption"></p></div></header><div class="chart"><canvas id="traffic-chart" role="img" aria-label="Line chart showing mean vehicles per usable frame by hour. The table below lists values."></canvas></div></section></div>
+      <section class="card wide-card"><header class="card-head"><div><h2>Hourly values</h2><p>Use an hour to browse frames for the selected camera.</p></div></header><div class="table-scroll"><table><thead><tr><th>Hour</th><th>Cameras</th><th>Frames</th><th>Usable frames</th><th>Mean vehicles</th></tr></thead><tbody id="traffic-table"></tbody></table></div></section>
     </section>
 
     <section id="cameras" class="view" hidden>
       <header class="page-heading"><div><p class="dataset">camera_dimension.csv</p><h1>Camera &amp; road features</h1><p>Compare road layouts and traffic-pattern groups across the camera network.</p></div><div class="heading-stat"><strong id="camera-records">—</strong><span>cameras</span></div></header>
       <div class="filters view-filters"><label>Search cameras<input id="camera-search" type="search" placeholder="Camera ID or location"></label><label>Traffic cluster<select id="cluster-filter"></select></label></div>
-      <div class="analysis-grid"><div class="map-slot" id="cameras-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2 id="camera-chart-title">K-means traffic clusters</h2><p id="camera-caption"></p></div><label class="sr-only" for="camera-chart-mode">Camera chart</label><select id="camera-chart-mode"><option value="pca">Cluster plot</option><option value="roads">Road features</option></select></header><div class="cluster-legend" id="cluster-legend"></div><div class="chart"><canvas id="camera-chart" role="img" aria-label="K-means assignments projected onto two principal components."></canvas></div></section></div>
-      <section class="card wide-card"><header class="card-head"><div><h2>Camera records</h2><p>Choose a camera ID to open its map pin and frame index.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Location</th><th>Traffic cluster</th><th>Intersections</th><th>Road length</th><th>Dead-end ratio</th></tr></thead><tbody id="camera-table"></tbody></table></div></section>
+      <div class="analysis-grid"><div class="map-slot" id="cameras-map-slot"></div><section class="card" style="padding:1rem" aria-labelledby="road-title"><header class="card-head"><div><h2 id="road-title">Camera road structure</h2><p id="road-location"></p></div></header><div id="road-details"></div></section></div>
+      <section class="card wide-card"><header class="card-head"><div><h2>Camera records</h2><p>Select a camera on the map or in the table to view its road structure.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Location</th><th>Traffic cluster</th><th>Intersections</th><th>Road length</th><th>Dead-end ratio</th></tr></thead><tbody id="camera-table"></tbody></table></div></section>
     </section>
 
     <section id="events" class="view" hidden>
@@ -90,15 +97,7 @@
       <div class="hourly-controls"><div class="filters"><label>Date<select id="event-date"></select></label><label>Time<select id="event-hour"></select></label></div><div class="playback-slot" id="events-playback-slot"></div></div>
       <div class="stats" id="event-stats"></div>
       <div class="analysis-grid"><div class="map-slot" id="events-map-slot"></div><section class="card analysis-chart"><header class="card-head"><div><h2>Reports by hour</h2><p id="event-caption">Distinct event IDs across cameras for the selected day.</p></div><div class="cluster-legend"><span><i class="ink-dot"></i>Active</span><span><i class="orange-dot"></i>New</span></div></header><div class="chart"><canvas id="event-chart" role="img" aria-label="Bar chart showing active and new event counts by hour."></canvas></div></section></div>
-      <section class="card wide-card"><header class="card-head"><div><h2>Camera-hour event records</h2><p>Sorted by active events. KDE uses a 500 m bandwidth.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Active</th><th>New</th><th>Active event types</th><th>New events/km²</th></tr></thead><tbody id="event-table"></tbody></table></div></section>
-    </section>
-
-    <section id="watch" class="view" hidden>
-      <header class="page-heading"><div><p class="dataset">camera_accident_watch_score.csv</p><h1>Accident watch</h1><p>See where higher watch scores concentrate. Select a camera to inspect its score from 0 to 100.</p></div><div class="heading-stat"><strong id="watch-camera-count">—</strong><span>camera locations</span></div></header>
-      <div class="filters view-filters"><label>Priority<select id="watch-band"><option value="all">All priorities</option><option value="high">High · 65–100</option><option value="medium">Medium · 35–&lt;65</option><option value="low">Low · 0–&lt;35</option></select></label></div>
-      <div class="stats" id="watch-stats"></div>
-      <div class="analysis-grid watch-grid"><div class="map-slot" id="watch-map-slot"></div><section class="card" id="watch-detail" aria-labelledby="watch-detail-title"><header class="card-head"><div><h2 id="watch-detail-title">Score breakdown</h2><p id="watch-detail-location"></p></div></header><div class="watch-detail-body" id="watch-detail-body"></div></section></div>
-      <section class="card wide-card"><header class="card-head"><div><h2>Camera ranking</h2><p>Choose a camera to inspect its score on the map.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Location</th><th>Score / 100</th><th>Priority</th><th id="watch-history-heading">90-day crashes</th><th>Top factor</th></tr></thead><tbody id="watch-table"></tbody></table></div></section>
+      <section class="card wide-card"><header class="card-head"><div><h2>Camera-hour event records</h2><p>Sorted by active events. KDE uses a 500 m bandwidth.</p></div></header><div class="table-scroll"><table><thead><tr><th>Camera</th><th>Active</th><th>New</th><th>Active type codes</th><th>New events/km²</th></tr></thead><tbody id="event-table"></tbody></table></div></section>
     </section>
     <footer class="footer">Bangkok CCTV archive · OpenStreetMap road features · Longdo event matches</footer>
   </main>

@@ -14,17 +14,17 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   const cameraIndex = new Map(cameras.map((camera, index) => [camera.id, index]));
   const content = window.CCTV_CONTENT = Object.create(null);
   const pendingData = new Map();
-  const mainViews = ['frames', 'traffic', 'cameras', 'events', 'watch'];
+  const mainViews = ['watch', 'frames', 'traffic', 'cameras', 'events'];
   const WHOLE_DAY = 'whole-day';
   const firstDay = availableDays.includes('2026-08-28') ? '2026-08-28' : availableDays[0];
   const firstHour = availableHours.includes('17') ? '17' : availableHours[0];
   const groups = new Map([['all', 'All days'], ['weekday', 'Weekday'], ['weekend', 'Weekend']]);
   const weekendDays = new Set(availableDays.filter((day) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay())));
   const state = {
-    camera: cameraById.has('11') ? '11' : cameras[0].id,
+    camera: [...cameras].sort((a,b) => b.watchScore-a.watchScore)[0].id,
     day: firstDay, hour: firstHour, hourlyPeriod: firstDay, hourlyHour: firstHour,
     view: 'frames', trafficCamera: 'all', cluster: 'all', query: '', capture: 0,
-    roadMetric: 'cluster', eventMetric: 'kde', cameraChartMode: 'pca', watchBand: 'all',
+    roadMetric: 'cluster', eventMetric: 'kde', cameraChartMode: 'pca',
   };
   const local = location.protocol === 'file:';
   const frameQuality = { ok: 'Usable', possibly_dark: 'Possibly dark', possibly_blurry: 'Possibly blurry' };
@@ -172,11 +172,63 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
 
   function currentView() {
     const id = location.hash.slice(1);
-    return mainViews.includes(id) ? id : 'frames';
+    return mainViews.includes(id) ? id : 'watch';
   }
 
+  const ranked = [...cameras].sort((a,b) => b.watchScore - a.watchScore);
+  let watchCameras = ranked;
+  const fmt = value => value == null ? '—' : Number(value.toFixed(2)).toString();
+  function updateWatch() {
+    const priority = byId('watch-priority').value;
+    watchCameras = ranked.filter(c => priority === 'all' || c.watchBand === priority);
+    if (!watchCameras.some(c => c.id === state.camera) && watchCameras.length) state.camera = watchCameras[0].id;
+    choices('map-camera', watchCameras.map(c => [c.id, cameraLabel(c)]), state.camera);
+    setText('watch-total', ranked.length);
+    statCards('watch-stats', ['high','medium','low'].map(b => [b[0].toUpperCase()+b.slice(1)+' priority', ranked.filter(c => c.watchBand === b).length]));
+    const camera = cameraById.get(state.camera);
+    const w = camera.watch;
+    setText('watch-camera', 'Score breakdown · CCTV ' + camera.id);
+    setText('watch-location', camera.location);
+    const box = byId('watch-breakdown');
+    const badge = element('div');
+    badge.style.cssText = 'display:flex;align-items:center;gap:5px;background:#f1f4fa;border-radius:8px;padding:14px;margin:10px 0 16px';
+    const number = element('strong', fmt(w.score));
+    number.style.fontSize = '2rem';
+    const band = element('strong',w.band[0].toUpperCase()+w.band.slice(1));
+    band.style.cssText = 'margin-left:auto;text-transform:capitalize;color:'+({high:'#ad273c',medium:'#865914',low:'#26724f'}[w.band]);
+    badge.append(number,' / 100',band);
+    box.replaceChildren(badge);
+    const factors = [
+      ['crash_history','Crash history', `${w.crashes} distinct reports in the preceding 90 days within 500 m.`],
+      ['traffic','Observed traffic', `${fmt(w.vehicles)} vehicles per usable frame on a typical day · ${fmt(w.cars)} cars and ${fmt(w.trucks)} trucks per usable frame · ${fmt(w.truckShare == null ? null : 100*w.truckShare)}% truck share.`],
+      ['road_layout','Road layout', `${fmt(w.intersectionDensity)} intersections/km² · ${fmt(w.roadDensity)} km of road/km² · road-class entropy ${fmt(w.roadClassEntropy)} within ${w.roadRadius} m.`],
+      ['road_restriction','Road restrictions', `${w.restrictionHours} of ${w.observedHours} observed camera-hours affected by ${w.restrictions} construction, closure or diversion report(s). ${w.construction} classified as construction.`]
+    ];
+    for (const [key, label, description] of factors) {
+      const f = w.factors[key];
+      const row = element('div');
+      const title = element('strong',label);
+      const points = element('strong',fmt(f.points)+' / '+fmt(f.weight)+' pts');
+      points.style.cssText = 'float:right;color:#3158ad';
+      const bar = element('div');
+      bar.style.cssText = 'height:6px;background:#e5eaf1;border-radius:4px;overflow:hidden';
+      const fill = element('div');
+      fill.style.cssText = 'height:100%;background:#496ad2;width:'+Math.min(100,100*(f.points||0)/(f.weight||1))+'%';
+      bar.append(fill);
+      const desc = element('p',description);
+      desc.style.cssText = 'margin:5px 0 14px;color:#556477';
+      row.append(title,points,bar,desc); box.append(row);
+    }
+    box.append(element('p', `${w.usableFrames} usable frames · ${w.coverage}% factor coverage. Points shown are each factor’s contribution to the total score.`));
+    pushRow('watch-ranking', watchCameras.map(c => ({
+      highlighted: c.id === camera.id,
+      cells: [tableLink('CCTV ' + c.id, () => selectMapCamera(c.id)), c.location, c.watchScore, c.watchBand]
+    })));
+    updateMap();
+  }
+
+  byId('watch-priority').addEventListener('change',updateWatch);
   function showView(scroll = false) {
-    stopFramePlayback(true);
     stopPlayback();
     state.view = currentView();
     for (const id of mainViews) byId(id).hidden = id !== state.view;
@@ -189,14 +241,15 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     }
     syncPlayback();
     syncMapControls();
+    if (state.view !== 'watch') choices('map-camera',cameraOptions,state.camera);
     for (const link of document.querySelectorAll('.tabs a')) {
       if (link.hash === `#${state.view}`) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
     if (scroll) window.scrollTo(0, 0);
     if (state.view === 'frames') updateFrames();
-    if (state.view === 'cameras') updateCameras();
     if (state.view === 'watch') updateWatch();
+    if (state.view === 'cameras') updateCameras();
     if (isHourly()) updateHourlyView(state.view);
   }
 
@@ -205,9 +258,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   const cameraOptions = cameras.map((camera) => [camera.id, cameraLabel(camera)]);
   choices('map-camera', cameraOptions, state.camera);
   choices('frame-date', dayOptions, state.day);
-  const frameSlider = byId('frame-hour');
-  frameSlider.max = Math.max(0, availableHours.length - 1);
-  frameSlider.disabled = availableHours.length < 2;
+  choices('frame-hour', hourOptions, state.hour);
   for (const prefix of ['traffic', 'event']) {
     choices(`${prefix}-date`, [...groups, ...dayOptions], state.hourlyPeriod);
     choices(`${prefix}-hour`, [[WHOLE_DAY, 'Whole day'], ...hourOptions], state.hourlyHour);
@@ -216,6 +267,15 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   const clusterOptions = [...new Map(cameras.filter((camera) => camera.cluster).map((camera) => [camera.cluster, camera.peak]))]
     .sort(([a], [b]) => Number(a) - Number(b));
   choices('cluster-filter', [['all', 'All clusters'], ...clusterOptions.map(([id, peak]) => [id, `Cluster ${id} · ${peak} peak`])], 'all');
+  const roadProfileNames = {
+    1: 'Widely spaced junctions',
+    2: 'Moderate junction density, fewer dead ends',
+    3: 'Many junctions and dead ends',
+    4: 'Dense junctions, more district crossroads'
+  };
+  const roadProfileLabel = id => roadProfileNames[id] ? `R${id} · ${roadProfileNames[id]}` : 'Road profile unavailable';
+  const intersectionClusterOptions = [...new Set(cameras.map((camera) => camera.intersectionCluster).filter(Boolean))]
+    .sort((a, b) => Number(a) - Number(b));
   setText('archive-range', `${displayDay(availableDays[0], smallDate)} – ${displayDay(availableDays.at(-1))} · UTC+7`);
   setText('archive-frames', whole.format(frameCount));
   setText('traffic-records', whole.format(trafficCount));
@@ -235,13 +295,11 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   const mapView = { zoom: 1, x: 0, y: 0, dirty: true, pending: false, drag: null };
   const heatLayer = document.createElement('canvas');
   const kdeLongitudeScale = Math.cos(cameras.reduce((sum, camera) => sum + camera.lat, 0) / cameras.length * Math.PI / 180);
-  const kdeBandwidth = 500;
-  const kdeScale = 1000000 / (2 * Math.PI * kdeBandwidth ** 2);
+  const kdeScale = 1000000 / (2 * Math.PI * 500 ** 2);
   const kdeStops = [
     [0.02, [36, 119, 232]], [0.15, [57, 201, 224]], [0.33, [103, 240, 179]],
     [0.55, [248, 218, 88]], [0.8, [248, 140, 53]], [1.25, [232, 71, 69]],
   ];
-  const cameraDot = '#bedce7';
   const noValue = '#526b81';
   const cool = '#77aaff';
   const green = '#66e5bd';
@@ -255,9 +313,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     active: { thresholds: [1, 2, 4], colors: ['#7893a8', cool, amber, orange], labels: ['0', '1', '2–3', '4+'], unit: 'Distinct active events per camera' },
   };
   let mapMarks = new Map();
-  const emptyHeat = [];
-  const watchSamples = new Map();
-  let heatLocations = emptyHeat;
+  let heatLocations = [];
   const [roadLeft, roadTop] = projectPoint(mapBounds.west, mapBounds.north);
   const [roadRight, roadBottom] = projectPoint(mapBounds.east, mapBounds.south);
   const roadImage = new Image();
@@ -291,25 +347,24 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     return Math.min((width - 58) / (2 * mapExtentX), (height - 60) / (2 * mapExtentY)) * mapView.zoom;
   }
 
-  function drawHeat(ctx, width, height, scale, middleX, middleY) {
+  function drawEventHeat(ctx, width, height, scale, middleX, middleY) {
     if (!heatLocations.length) return;
     const columns = Math.ceil(Math.min(360, width / 2));
     const rows = Math.ceil(height * columns / width);
     const gridScale = columns / width;
-    const sigma = kdeBandwidth * scale * gridScale / (6371000 * Math.PI / 180);
+    const sigma = 500 * scale * gridScale / (6371000 * Math.PI / 180);
     const sigmaX = sigma * longitudeScale / kdeLongitudeScale;
     const sigmaY = sigma * rows / height / gridScale;
     const values = new Float32Array(columns * rows);
-    for (const [lon, lat, strength = 1] of heatLocations) {
+    for (const [lon, lat, weight] of heatLocations) {
       const [x, y] = projectPoint(lon, lat);
       const centerX = (middleX + x * scale) * gridScale;
       const centerY = (middleY + y * scale) * rows / height;
-      const amplitude = strength * kdeScale;
       for (let row = Math.max(0, Math.floor(centerY - 4 * sigmaY)); row < Math.min(rows, Math.ceil(centerY + 4 * sigmaY)); row++) {
         const dy = (row + .5 - centerY) / sigmaY;
         for (let col = Math.max(0, Math.floor(centerX - 4 * sigmaX)); col < Math.min(columns, Math.ceil(centerX + 4 * sigmaX)); col++) {
           const dx = (col + .5 - centerX) / sigmaX;
-          values[row * columns + col] += amplitude * Math.exp(-.5 * (dx * dx + dy * dy));
+          values[row * columns + col] += (state.view === "watch" ? weight : 1) * kdeScale * Math.exp(-.5 * (dx * dx + dy * dy));
         }
       }
     }
@@ -356,7 +411,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       for (let x = middleX % 44; x < width; x += 44) { ctx.moveTo(x, 0); ctx.lineTo(x, height); }
       for (let y = middleY % 44; y < height; y += 44) { ctx.moveTo(0, y); ctx.lineTo(width, y); }
       ctx.stroke();
-      drawHeat(ctx, width, height, scale, middleX, middleY);
+      drawEventHeat(ctx, width, height, scale, middleX, middleY);
       mapView.dirty = false;
     }
     for (const [id, pin] of mapPins) {
@@ -398,12 +453,9 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     byId('map-camera').hidden = state.view === 'cameras' || state.view === 'events';
     metric.hidden = !byId('map-camera').hidden;
     byId('map-open-frames').hidden = state.view === 'frames';
-    if (state.view !== 'watch') {
-      byId('map-camera').disabled = false;
-      if (!byId('map-camera').hidden) choices('map-camera', cameraOptions, state.camera);
-    }
     if (state.view === 'cameras') {
-      choices('map-metric', [['intersections', 'Intersection density'], ['cluster', 'Traffic cluster'], ['study', 'Study event density']], state.roadMetric);
+      choices('map-metric', [['intersections', 'Intersection density'], ['cluster', 'Traffic cluster'],
+        ['intersectionCluster', 'RoadDNA intersection cluster'], ['study', 'Study event density']], state.roadMetric);
     } else if (state.view === 'events') {
       choices('map-metric', [['kde', 'New-event KDE'], ['active', 'Active reports']], state.eventMetric);
     }
@@ -420,30 +472,6 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     return entry;
   }
 
-  function heatLegend(endLabel) {
-    const low = kdeStops[0][0];
-    const range = kdeStops.at(-1)[0] - low;
-    const gradient = element('i', null, 'gradient');
-    const colors = kdeStops.map(([value, rgb]) => `rgb(${rgb.join(',')}) ${100 * (value - low) / range}%`);
-    gradient.style.background = `linear-gradient(to right, ${colors.join(',')})`;
-    const key = element('span');
-    key.append(String(low), gradient, endLabel);
-    return key;
-  }
-
-  function scoredLocations(shown) {
-    if (!watchData) return emptyHeat;
-    if (!watchSamples.has(state.watchBand)) {
-      const samples = [];
-      for (const camera of shown) {
-        const score = watchData.scores[camera.id].score;
-        if (score > 0) samples.push([camera.lon, camera.lat, score / 100]);
-      }
-      watchSamples.set(state.watchBand, samples);
-    }
-    return watchSamples.get(state.watchBand);
-  }
-
   function updateMap() {
     const scope = state.view;
     const when = isHourly() ? hourlySelectionLabel() : `${displayDay(state.day)} · ${timeLabel(state.hour)} Bangkok time`;
@@ -452,14 +480,16 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     const coverage = scope === 'frames' ? frameCoverage[dayHour()] : null;
     const shown = scope === 'cameras' ? filteredCameras : scope === 'watch' ? watchCameras : cameras;
     const oldHeat = heatLocations;
-    heatLocations = mode === 'watch' ? scoredLocations(shown)
-      : mode === 'kde' ? eventSnapshot?.locations ?? emptyHeat : emptyHeat;
-    const paintHeat = oldHeat !== heatLocations;
+    heatLocations = mode === 'watch' ? shown.map(c => [c.lon,c.lat,c.watchScore/100]) : mode === 'kde' ? eventSnapshot?.locations ?? [] : [];
+    const paintHeat = oldHeat.length > 0 || heatLocations.length > 0;
     const legends = [];
     let title;
     let summary;
 
-    if (scope === 'frames') {
+    if (scope === 'watch') {
+      title = 'Accident watch hotspots';
+      summary = `${shown.length} of ${cameras.length} camera locations · 500 m score-weighted KDE · 25 Aug–31 Aug 2026`;
+    } else if (scope === 'frames') {
       title = 'Frame coverage';
       summary = `${when} · ${(coverage || []).filter(Boolean).length} cameras with frames`;
     } else if (scope === 'traffic') {
@@ -467,14 +497,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       const withFrames = trafficSnapshot ? [...trafficSnapshot.values()].filter((value) => value.usable > 0).length : null;
       summary = withFrames == null ? when : `${when} · ${withFrames} cameras with usable frames`;
     } else if (scope === 'cameras') {
-      title = { intersections: 'Intersection density', cluster: 'Traffic clusters', study: 'Study event density' }[mode];
+      title = { intersections: 'Intersection density', cluster: 'Traffic clusters',
+        intersectionCluster: 'RoadDNA intersection clusters', study: 'Study event density' }[mode];
       summary = mode === 'study' ? `${shown.length} cameras · 500 m KDE for new reports across the archive`
         : mode === 'cluster' ? `${shown.length} cameras · Groups based on typical hourly traffic`
-          : `${shown.length} cameras · OpenStreetMap features within ${cameras[0].radius} m`;
-    } else if (scope === 'watch') {
-      title = 'Accident watch hotspots';
-      summary = watchData ? `${shown.length} of ${cameras.length} camera locations · ${kdeBandwidth} m score-weighted KDE · ${displayDay(watchData.studyStart, smallDate)}–${displayDay(watchData.studyEnd)}`
-        : 'Loading archived watch scores…';
+          : mode === 'intersectionCluster'
+            ? `${shown.length} cameras · Groups combine local OSM road features with district RoadDNA profiles`
+            : `${shown.length} cameras · OpenStreetMap features within ${cameras[0].radius} m`;
     } else {
       title = mode === 'kde' ? 'New-event hotspots' : 'Active reports by camera';
       summary = mode === 'kde' && eventSnapshot ? `${when} · ${heatLocations.length} distinct new ${heatLocations.length === 1 ? 'report' : 'reports'} · 500 m KDE` : when;
@@ -488,7 +517,10 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       const row = scope === 'events' ? eventSnapshot?.byCamera.get(camera.id) : null;
       let value;
       let label;
-      if (mode === 'frames') {
+      if (mode === 'watch') {
+        value = camera.watchScore;
+        label = value == null ? 'No score' : `${value}/100 · ${camera.watchBand}`;
+      } else if (mode === 'frames') {
         value = coverage?.[cameraIndex.get(camera.id)] ?? 0;
         label = `${value} ${value === 1 ? 'frame' : 'frames'}`;
       } else if (mode === 'traffic') {
@@ -501,21 +533,22 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       } else if (mode === 'cluster') {
         value = camera.cluster;
         label = value ? `Cluster ${value} · ${camera.peak} peak` : 'No cluster';
+      } else if (mode === 'intersectionCluster') {
+        value = camera.intersectionCluster;
+        const roadDna = camera.dnaArchetype ? ` · ${camera.dnaArchetype} ${display(camera.dnaShare)}%` : '';
+        label = value ? `${roadProfileLabel(value)} · ${camera.district || 'district unavailable'}${roadDna}` : 'RoadDNA cluster unavailable';
       } else if (mode === 'study') {
         value = camera.studyKde;
         label = `${display(value)} new events/km² · archive`;
       } else if (mode === 'active') {
         value = row?.active.size;
         label = value == null ? 'No camera-hour record' : `${value} active ${value === 1 ? 'event' : 'events'}`;
-      } else if (mode === 'watch') {
-        const watch = watchData?.scores[camera.id];
-        value = watch?.score;
-        label = value == null ? 'Watch score unavailable' : `${display(value)} / 100 · ${watchBands[watch.band]} priority`;
       } else {
         label = row ? `${display(row.density, kdeNumber)} new events/km² at this camera` : 'No camera-hour record';
       }
       const bucket = scale && value != null ? scale.thresholds.filter((threshold) => value >= threshold).length : -1;
-      const color = mode === 'cluster' && value ? clusterColor(value) : mode === 'kde' || mode === 'watch' ? cameraDot : scale?.colors[bucket] || noValue;
+      const color = mode === 'watch' ? '#bedce7' : (mode === 'cluster' || mode === 'intersectionCluster') && value
+        ? clusterColor(value) : mode === 'kde' ? '#bedce7' : scale?.colors[bucket] || noValue;
       mapMarks.set(camera.id, { label, color, size: bucket < 0 ? 7 : 8 + 2 * bucket });
     }
 
@@ -524,10 +557,15 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       if (mode !== 'frames') legends.push(mapLegendItem('No data', noValue));
     } else if (mode === 'cluster') {
       for (const [id, peak] of clusterOptions) legends.push(mapLegendItem(`Cluster ${id} · ${peak} peak`, clusterColor(id)));
-    } else if (mode === 'watch') {
-      legends.push(heatLegend('1.25+ score-weighted cameras/km²'), mapLegendItem('Scored CCTV locations', cameraDot));
+    } else if (mode === 'intersectionCluster') {
+      for (const id of intersectionClusterOptions) legends.push(mapLegendItem(roadProfileLabel(id), clusterColor(id)));
+      legends.push(mapLegendItem('No district profile', noValue));
     } else {
-      legends.push(heatLegend('1.25+ new events/km²'), mapLegendItem('CCTV locations', cameraDot));
+      const gradient = element('i', null, 'gradient');
+      gradient.style.background = `linear-gradient(to right, ${kdeStops.map(([, rgb]) => `rgb(${rgb.join(',')})`).join(',')})`;
+      const key = element('span');
+      key.append('0.02', gradient, mode === 'watch' ? '1.25+ score-weighted cameras/km²' : '1.25+ new events/km²');
+      legends.push(key, mapLegendItem(mode === 'watch' ? 'Scored CCTV locations' : 'CCTV locations', '#bedce7'));
     }
     byId('map-legend').replaceChildren(...legends);
     const selected = mapMarks.get(state.camera);
@@ -545,7 +583,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       state.trafficCamera = id;
       updateHourlyView('traffic');
     } else if (state.view === 'cameras') updateCameras();
-    else if (state.view === 'watch') renderWatch();
+    else if (state.view === 'watch') updateWatch();
     else updateHourlyView('events');
   }
 
@@ -599,70 +637,16 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   let blobUrl;
   let previewToken = 0;
   let localFiles = new Map();
-
-  const framePlay = byId('frame-play');
-  let framePlayRun = 0;
-  let framePlaying = false;
-  let nextFrame = 0;
-
-  function stopFramePlayback(reset = false) {
-    framePlayRun++;
-    framePlaying = false;
-    if (reset) nextFrame = 0;
-    framePlay.textContent = 'Play timelapse';
-  }
-
-  function framesForDay(groups) {
-    return availableHours.flatMap((hour) =>
-      (groups[dayHour(hour)] || []).map((_, index) => ({ hour, index }))
-    );
-  }
-
-  framePlay.addEventListener('click', async () => {
-    if (framePlaying) {
-      stopFramePlayback();
-      return;
-    }
-    const bundle = content[`frames/${state.camera}`];
-    if (!bundle || state.view !== 'frames') return;
-    const captures = framesForDay(bundle.groups);
-    if (!captures.length) return;
-    if (nextFrame >= captures.length) nextFrame = 0;
-    const run = ++framePlayRun;
-    framePlaying = true;
-    framePlay.textContent = 'Pause timelapse';
-    try {
-      while (run === framePlayRun && nextFrame < captures.length) {
-        const { hour, index } = captures[nextFrame++];
-        if (state.hour !== hour) {
-          state.hour = hour;
-          await updateFrames(index);
-        } else {
-          await chooseCapture(index);
-        }
-        if (run === framePlayRun && nextFrame < captures.length) {
-          await new Promise((resolve) => setTimeout(resolve, 800));
-        }
-      }
-    } finally {
-      if (run === framePlayRun) stopFramePlayback(true);
-    }
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopFramePlayback();
-  });
-
   const frameImage = byId('frame-image');
   const imageInput = byId('image-folder');
-  byId('attach-images').hidden = local || Boolean(window.loadCctvFrame);
+  byId('attach-images').hidden = local;
 
   function showMessage(value) {
     setText('image-message', value);
     byId('image-message').hidden = !value;
   }
 
-  async function chooseCapture(index, status, help) {
+  function chooseCapture(index, status, help) {
     state.capture = index;
     for (const [position, button] of [...byId('captures').children].entries()) {
       button.setAttribute('aria-pressed', String(position === index));
@@ -688,26 +672,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       return;
     }
     let source;
-    if (window.loadCctvFrame) {
-      setText('frame-status', 'Loading original frame');
-      setText('frame-help', '');
-      const image = await window.loadCctvFrame(framePath);
-      if (token !== previewToken) return;
-      if (!image) {
-        setText('frame-status', 'Original image could not be opened');
-        setText('frame-help', 'Check that the indexed image is available in cctv_images.');
-        return;
-      }
-      blobUrl = URL.createObjectURL(image);
-      source = blobUrl;
-    } else if (local) {
-      const localPath = framePath.replace(/^raw_images\//, '');
-      source = new URL('../../../' + localPath.split('/').map(encodeURIComponent).join('/'), location.href).href;
+    if (local) {
+      source = new URL('../../' + framePath.split('/').map(encodeURIComponent).join('/'), location.href).href;
     } else {
       const file = localFiles.get(framePath.split('/').at(-1));
       if (!file) {
         setText('frame-status', localFiles.size ? 'Frame missing from attached folder' : 'Original image is on your device');
-        setText('frame-help', 'Attach the cctv_images folder to preview and open this capture.');
+        setText('frame-help', 'Attach the raw_images folder to preview and open this capture.');
         return;
       }
       blobUrl = URL.createObjectURL(file);
@@ -733,20 +704,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       setText('frame-help', 'Check that the indexed image file is available at the saved path.');
     };
     pending.src = source;
-    await pending.decode().catch(() => {});
   }
 
-  async function updateFrames(captureIndex) {
-    if (captureIndex === undefined) stopFramePlayback(true);
-    framePlay.disabled = true;
+  async function updateFrames() {
     const request = ++frameRequest;
     const camera = cameraById.get(state.camera);
     byId('frame-date').value = state.day;
-    frameSlider.value = availableHours.indexOf(state.hour);
-    const selectedTime = timeLabel(state.hour);
-    frameSlider.setAttribute('aria-valuetext', selectedTime);
-    frameSlider.title = selectedTime;
-    setText('frame-hour-time', selectedTime);
+    byId('frame-hour').value = state.hour;
     setText('frame-camera-id', `CCTV ${camera.id}`);
     setText('frame-camera-title', camera.name);
     setText('timeline-date', `CCTV ${camera.id} · ${displayDay(state.day)}`);
@@ -772,14 +736,13 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       return;
     }
     if (request !== frameRequest || state.view !== 'frames') return;
-    framePlay.disabled = framesForDay(cameraFrames.groups).length < 2;
     framePrefixes = cameraFrames.prefixes;
     frameRows = cameraFrames.groups[dayHour()] || [];
     setText('capture-count', `${frameRows.length} ${frameRows.length === 1 ? 'frame' : 'frames'}`);
     byId('captures').replaceChildren(...frameRows.map((frame, index) => {
       const button = element('button', `${state.hour}:${frame[0]}`);
       button.type = 'button';
-      button.addEventListener('click', () => { stopFramePlayback(true); chooseCapture(index); });
+      button.addEventListener('click', () => chooseCapture(index));
       return button;
     }));
     byId('timeline-hours').replaceChildren(...availableHours.map((hour) => {
@@ -798,7 +761,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       return button;
     }));
     const firstUsable = frameRows.findIndex((frame) => frame[4] === 'ok');
-    return chooseCapture(captureIndex ?? Math.max(0, firstUsable));
+    chooseCapture(Math.max(0, firstUsable));
   }
 
   byId('attach-images').addEventListener('click', () => imageInput.click());
@@ -828,16 +791,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   });
   byId('map-open-frames').addEventListener('click', () => openCamera(state.camera));
   byId('frame-date').addEventListener('change', (event) => setDay(event.target.value, updateFrames));
-  frameSlider.addEventListener('input', () => {
-    setHour(availableHours[Number(frameSlider.value)], updateFrames);
-  });
-  frameSlider.addEventListener('wheel', (event) => {
-    if (document.activeElement !== frameSlider || !event.deltaY || frameSlider.disabled) return;
-    const next = Number(frameSlider.value) + Math.sign(event.deltaY);
-    if (next < 0 || next >= availableHours.length) return;
-    event.preventDefault();
-    setHour(availableHours[next], updateFrames);
-  }, { passive: false });
+  byId('frame-hour').addEventListener('change', (event) => setHour(event.target.value, updateFrames));
 
   function plotArea(canvas, yMaximum, xCount, linePadding = 0) {
     const { ctx, width, height } = canvasContext(canvas);
@@ -883,33 +837,17 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     ctx.clearRect(0, 0, width, height);
   }
 
-  const trafficSeries = [
-    { label: 'Cars', color: '#6d91cd' },
-    { label: 'Motorcycles', color: '#ca8768' },
-    { label: 'Buses', color: '#5b9c87' },
-    { label: 'Trucks', color: '#a280c1' },
-  ];
-  byId('traffic-legend').replaceChildren(...trafficSeries.map(({ label, color }) => mapLegendItem(label, color)));
-
   function prepareTraffic(datasets) {
     const snapshots = new Map([WHOLE_DAY, ...availableHours].map((hour) => [hour, new Map()]));
     for (const rows of datasets) {
-      for (const [camera, timestamp, count, usable, mean, , , , ...vehicleMeans] of rows) {
+      for (const [camera, timestamp, count, usable, mean] of rows) {
         for (const hour of [WHOLE_DAY, timestamp.slice(-2)]) {
           const snapshot = snapshots.get(hour);
-          if (!snapshot.has(camera)) {
-            snapshot.set(camera, { count: 0, usable: 0, vehicles: 0, byType: trafficSeries.map(() => ({ sum: 0, usable: 0 })) });
-          }
+          if (!snapshot.has(camera)) snapshot.set(camera, { count: 0, usable: 0, vehicles: 0 });
           const totals = snapshot.get(camera);
           totals.count += count;
           totals.usable += usable;
           totals.vehicles += (mean ?? 0) * usable;
-          totals.byType.forEach((type, index) => {
-            const value = vehicleMeans[index];
-            if (value == null) return;
-            type.sum += value * usable;
-            type.usable += usable;
-          });
         }
       }
     }
@@ -922,19 +860,14 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     const count = rows.reduce((sum, row) => sum + row.count, 0);
     const usable = rows.reduce((sum, row) => sum + row.usable, 0);
     const mean = usable ? rows.reduce((sum, row) => sum + row.vehicles, 0) / usable : null;
-    const byType = trafficSeries.map((_, index) => {
-      const frames = rows.reduce((sum, row) => sum + row.byType[index].usable, 0);
-      return frames ? rows.reduce((sum, row) => sum + row.byType[index].sum, 0) / frames : null;
-    });
-    return { hour, cameras: rows.length, count, usable, mean, byType };
+    return { hour, cameras: rows.length, count, usable, mean };
   }
 
   const trafficChart = byId('traffic-chart');
   let trafficPoints = [];
   function drawTraffic() {
     if (!trafficChart.clientWidth || !trafficPoints.length) return;
-    const maximum = Math.max(...trafficPoints.flatMap((point) => point.byType.map((value) => value ?? 0)));
-    const ceiling = Math.max(4, Math.ceil(maximum / 4) * 4);
+    const ceiling = Math.max(4, Math.ceil(Math.max(...trafficPoints.map((point) => point.mean ?? 0)) / 4) * 4);
     const plot = plotArea(trafficChart, ceiling, trafficPoints.length);
     labelHours(plot);
     const { ctx, xAt, yAt } = plot;
@@ -944,24 +877,21 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       ctx.fillStyle = '#e7eeff';
       ctx.fillRect(xAt(selected) - band / 2, plot.top, band, plot.bottom - plot.top);
     }
-    trafficSeries.forEach(({ color }, seriesIndex) => {
-      const values = trafficPoints.map((point) => point.byType[seriesIndex]);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      let continued = false;
-      values.forEach((value, index) => {
-        if (value == null) { continued = false; return; }
-        if (continued) ctx.lineTo(xAt(index), yAt(value));
-        else ctx.moveTo(xAt(index), yAt(value));
-        continued = true;
-      });
-      ctx.stroke();
-      ctx.fillStyle = color;
-      values.forEach((value, index) => {
-        if (value == null) return;
-        ctx.beginPath(); ctx.arc(xAt(index), yAt(value), 3.7, 0, Math.PI * 2); ctx.fill();
-      });
+    ctx.strokeStyle = '#2451d7';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    let continued = false;
+    trafficPoints.forEach((point, index) => {
+      if (point.mean == null) { continued = false; return; }
+      if (continued) ctx.lineTo(xAt(index), yAt(point.mean));
+      else ctx.moveTo(xAt(index), yAt(point.mean));
+      continued = true;
+    });
+    ctx.stroke();
+    ctx.fillStyle = '#2451d7';
+    trafficPoints.forEach((point, index) => {
+      if (point.mean == null) return;
+      ctx.beginPath(); ctx.arc(xAt(index), yAt(point.mean), 3.7, 0, Math.PI * 2); ctx.fill();
     });
   }
 
@@ -976,7 +906,6 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     pushRow('traffic-table', trafficPoints.map((point) => ({ cells: [
       tableLink(timeLabel(point.hour), () => openCamera(state.trafficCamera === 'all' ? state.camera : state.trafficCamera, point.hour)),
       point.cameras, display(point.count, whole), display(point.usable, whole), display(point.mean),
-      ...point.byType.map((value) => display(value)),
     ], highlighted: point.hour === state.hourlyHour })));
     drawTraffic();
   }
@@ -986,283 +915,60 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
   });
   new ResizeObserver(drawTraffic).observe(trafficChart);
 
-  const cameraChart = byId('camera-chart');
+
   const clusterColors = ['#3158d5', '#c96328', '#177f70', '#7b49aa'];
   const clusterColor = (id) => id ? clusterColors[(Number(id) - 1) % clusterColors.length] : noValue;
   let filteredCameras = cameras;
-  let plottedCameras = [];
-
-  function drawRoadChart() {
-    const maximumCount = Math.ceil(Math.max(...cameras.map((camera) => camera.intersections)) / 20) * 20 || 20;
-    const maximumLength = Math.ceil(Math.max(...cameras.map((camera) => camera.length ?? 0)) / 4) * 4 || 4;
-    const plot = plotArea(cameraChart, maximumCount, 5, 7);
-    const { ctx, left, right, xAt, yAt, height } = plot;
-    ctx.fillStyle = '#516782';
-    ctx.textAlign = 'center';
-    for (let index = 0; index <= 4; index++) ctx.fillText(`${display(maximumLength * index / 4)} km`, xAt(index), height - 13);
-    plottedCameras = filteredCameras.filter((camera) => camera.length != null).map((camera) => {
-      const x = left + (right - left) * camera.length / maximumLength;
-      const y = yAt(camera.intersections);
-      ctx.fillStyle = clusterColor(camera.cluster);
-      ctx.globalAlpha = .75;
-      ctx.beginPath(); ctx.arc(x, y, camera.id === state.camera ? 6.5 : 4.6, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 1;
-      return { x, y, camera };
-    });
-  }
-
-  function drawClusterProjection() {
-    const { ctx, width, height } = canvasContext(cameraChart);
-    ctx.clearRect(0, 0, width, height);
-    plottedCameras = [];
-    const allPoints = Object.values(clusterProjection.points);
-    if (!allPoints.length) return;
-    const xExtent = Math.ceil(Math.max(...allPoints.map(([x]) => Math.abs(x))) + .2);
-    const yExtent = Math.ceil(Math.max(...allPoints.map(([, y]) => Math.abs(y))) + .2);
-    const scale = Math.min((width - 68) / (2 * xExtent), (height - 59) / (2 * yExtent));
-    if (scale <= 0) return;
-    const xAt = (value) => width / 2 + 15 + value * scale;
-    const yAt = (value) => (height - 30) / 2 - value * scale;
-    const left = xAt(-xExtent);
-    const right = xAt(xExtent);
-    const top = yAt(yExtent);
-    const bottom = yAt(-yExtent);
-    ctx.font = '12px Segoe UI, sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#516782';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 1;
-    for (let x = -xExtent; x <= xExtent; x++) {
-      ctx.strokeStyle = x === 0 ? '#a4b5cc' : '#e1e9f4';
-      ctx.beginPath(); ctx.moveTo(xAt(x), top); ctx.lineTo(xAt(x), bottom); ctx.stroke();
-      ctx.fillText(String(x), xAt(x), bottom + 11);
-    }
-    ctx.textAlign = 'right';
-    for (let y = -yExtent; y <= yExtent; y++) {
-      ctx.strokeStyle = y === 0 ? '#a4b5cc' : '#e1e9f4';
-      ctx.beginPath(); ctx.moveTo(left, yAt(y)); ctx.lineTo(right, yAt(y)); ctx.stroke();
-      ctx.fillText(String(y), left - 7, yAt(y));
-    }
-    const [xVariance, yVariance] = clusterProjection.variance;
-    ctx.textAlign = 'center';
-    ctx.fillText(`PC 1 · ${xVariance}%`, xAt(0), bottom + 28);
-    ctx.save();
-    ctx.translate(left - 27, yAt(0));
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillText(`PC 2 · ${yVariance}%`, 0, 0);
-    ctx.restore();
-
-    for (const camera of filteredCameras) {
-      const point = clusterProjection.points[camera.id];
-      if (!point) continue;
-      const x = xAt(point[0]);
-      const y = yAt(point[1]);
-      ctx.globalAlpha = .72;
-      ctx.fillStyle = clusterColor(camera.cluster);
-      ctx.beginPath(); ctx.arc(x, y, 4.6, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 1;
-      plottedCameras.push({ x, y, camera });
-    }
-    const selected = plottedCameras.find(({ camera }) => camera.id === state.camera);
-    if (selected) {
-      ctx.strokeStyle = '#172540';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(selected.x, selected.y, 7.5, 0, Math.PI * 2); ctx.stroke();
-    }
-    const visibleClusters = new Set(plottedCameras.map(({ camera }) => camera.cluster));
-    for (const [id, point] of Object.entries(clusterProjection.centers)) {
-      if (!visibleClusters.has(id)) continue;
-      const x = xAt(point[0]);
-      const y = yAt(point[1]);
-      const color = clusterColor(id);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = '#fff';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.7;
-      ctx.fillRect(-5.5, -5.5, 11, 11);
-      ctx.strokeRect(-5.5, -5.5, 11, 11);
-      ctx.restore();
-      ctx.font = '700 12px Segoe UI, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.lineWidth = 3.5;
-      ctx.strokeStyle = '#fff';
-      ctx.fillStyle = color;
-      ctx.strokeText(`C${id}`, x + 10, y - 8);
-      ctx.fillText(`C${id}`, x + 10, y - 8);
-    }
-  }
-
-  function drawCameraChart() {
-    if (!cameraChart.clientWidth) return;
-    if (state.cameraChartMode === 'pca') drawClusterProjection();
-    else drawRoadChart();
-  }
-
-  function findPlottedCamera(event) {
-    const rect = cameraChart.getBoundingClientRect();
-    let nearest;
-    let radius = 9;
-    for (const entry of plottedCameras) {
-      const distance = Math.hypot(entry.x - (event.clientX - rect.left), entry.y - (event.clientY - rect.top));
-      if (distance < radius) { nearest = entry.camera; radius = distance; }
-    }
-    return nearest;
+  function renderRoadDetails(camera) {
+    const panel = byId('road-details');
+    panel.replaceChildren();
+    setText('road-title', camera ? `CCTV ${camera.id} · Road structure` : 'Camera road structure');
+    setText('road-location', camera ? [camera.location, camera.district].filter(Boolean).join(' · ') : 'No matching cameras');
+    if (!camera) return;
+    const section = (heading, rows) => {
+      const table = document.createElement('table');
+      for (const [label, value, unit = ''] of rows) {
+        const row = table.insertRow();
+        row.insertCell().textContent = label;
+        row.insertCell().textContent = value == null ? '—' : (typeof value === 'number' ? value.toLocaleString(undefined, {maximumFractionDigits: 2}) : value) + unit;
+      }
+      panel.append(element('h3', heading), table);
+    };
+    section(`OpenStreetMap · within ${camera.radius} m`, [
+      ['Intersections', camera.intersections], ['Intersection density', camera.density, ' /km²'],
+      ['Dead ends', camera.deadEndCount], ['Dead-end ratio', camera.deadEnds == null ? null : camera.deadEnds * 100, '%'],
+      ['Mean streets per node', camera.meanStreets], ['Total road length', camera.length, ' km'],
+      ['Road length density', camera.lengthDensity, ' km/km²'], ['Road classes', camera.classes],
+      ['Road class entropy', camera.classEntropy], ['Road profile', roadProfileLabel(camera.intersectionCluster)]
+    ]);
+    section(`Landometer RoadDNA · ${camera.district || 'district'}`, [
+      ['Dominant road type', camera.dnaArchetype], ['Share of dominant type', camera.dnaShare, '%'],
+      ['District dead-end ratio', camera.dnaDeadEnds, '%'], ['District intersection density', camera.dnaIntersectionDensity, ' /km²'],
+      ['District four-way intersections', camera.dnaFourWay, '%']
+    ]);
   }
 
   function updateCameras() {
     const query = state.query.trim().toLocaleLowerCase();
     filteredCameras = cameras.filter((camera) => (state.cluster === 'all' || camera.cluster === state.cluster)
       && `${camera.id} ${camera.name} ${camera.location}`.toLocaleLowerCase().includes(query));
-    const projection = state.cameraChartMode === 'pca';
-    const shownProfiles = filteredCameras.filter((camera) => clusterProjection.points[camera.id]).length;
-    const totalVariance = clusterProjection.variance.reduce((sum, value) => sum + value, 0);
-    setText('camera-chart-title', projection ? 'K-means traffic clusters' : 'Road length and intersections');
-    setText('camera-caption', projection
-      ? `${shownProfiles} cameras · PCA shows ${display(totalVariance)}% of the variation in the normalized traffic profiles.`
-      : `${filteredCameras.length} of ${cameras.length} cameras · ${cameras[0].radius} m road-feature radius`);
-    cameraChart.setAttribute('aria-label', projection
-      ? 'Scatter plot of normalized traffic profiles projected onto two principal components. Diamonds mark K-means cluster centers.'
-      : 'Scatter plot of road length and intersection count, colored by traffic cluster.');
-    const legend = clusterOptions.map(([id, peak]) => mapLegendItem(`Cluster ${id} · ${peak} peak`, clusterColor(id)));
-    if (projection) {
-      const centroid = element('span');
-      centroid.append(element('i', null, 'centroid-key'), 'Cluster center');
-      legend.push(centroid);
-    }
-    byId('cluster-legend').replaceChildren(...legend);
+    const selected = filteredCameras.find(camera => camera.id === state.camera) || filteredCameras[0];
+    if (selected) state.camera = selected.id;
+    renderRoadDetails(selected);
+    setText('camera-records', filteredCameras.length);
     pushRow('camera-table', filteredCameras.length ? filteredCameras.map((camera) => ({
       highlighted: camera.id === state.camera,
-      cells: [tableLink(`CCTV ${camera.id}`, () => openCamera(camera.id)), camera.name,
-        camera.cluster ? `${camera.cluster} · ${camera.peak} peak` : '—',
+      cells: [tableLink(`CCTV ${camera.id}`, () => selectMapCamera(camera.id)),
+        `${camera.name}${camera.district ? ` · ${camera.district}` : ''}`,
+        `${camera.cluster ? `T${camera.cluster} · ${camera.peak}` : 'T—'} · ${roadProfileLabel(camera.intersectionCluster)}${camera.dnaArchetype ? ` · ${camera.dnaArchetype} ${display(camera.dnaShare)}%` : ''}`,
         camera.intersections, camera.length == null ? '—' : `${display(camera.length)} km`,
-        camera.deadEnds == null ? '—' : `${display(camera.deadEnds * 100)}%`],
+        `${camera.deadEnds == null ? '—' : `${display(camera.deadEnds * 100)}%`} · ${camera.watchScore == null ? 'index —' : `index ${display(camera.watchScore)}/100 ${camera.watchBand || ''}`}`],
     })) : [{ cells: ['No matching cameras'] }]);
-    drawCameraChart();
+
     updateMap();
   }
-  byId('camera-chart-mode').addEventListener('change', (event) => { state.cameraChartMode = event.target.value; updateCameras(); });
   byId('cluster-filter').addEventListener('change', (event) => { state.cluster = event.target.value; updateCameras(); });
   byId('camera-search').addEventListener('input', (event) => { state.query = event.target.value; updateCameras(); });
-  cameraChart.addEventListener('pointermove', (event) => {
-    const camera = findPlottedCamera(event);
-    cameraChart.title = camera ? cameraLabel(camera) : '';
-    cameraChart.style.cursor = camera ? 'pointer' : '';
-  });
-  cameraChart.addEventListener('click', (event) => {
-    const camera = findPlottedCamera(event);
-    if (camera) openCamera(camera.id);
-  });
-  new ResizeObserver(drawCameraChart).observe(cameraChart);
-
-  const watchKey = 'watch/scores';
-  const watchBands = { high: 'High', medium: 'Medium', low: 'Low' };
-  const watchFactors = {
-    crash_history: 'Crash history', traffic: 'Observed traffic',
-    road_layout: 'Road layout', road_restriction: 'Road restrictions',
-  };
-  let watchData;
-  let watchCameras = [];
-
-  function priorityBadge(band) {
-    return element('span', watchBands[band] ?? 'Unavailable', `watch-band ${watchBands[band] ? band : ''}`);
-  }
-
-  function showWatchDetails(camera, watch) {
-    const body = byId('watch-detail-body');
-    setText('watch-detail-title', camera ? `Score breakdown · CCTV ${camera.id}` : 'Score breakdown');
-    setText('watch-detail-location', camera?.name ?? '');
-    if (!watch || watch.score == null) {
-      body.replaceChildren(element('p', 'No score available.', 'watch-source'));
-      return;
-    }
-    const result = element('div', null, 'watch-overview');
-    const value = element('div');
-    value.append(element('strong', display(watch.score)), element('small', '/ 100'));
-    result.append(value, priorityBadge(watch.band));
-    const percent = (ratio) => ratio == null ? '—' : `${display(ratio * 100)}%`;
-    const evidence = {
-      crash_history: `${display(watch.crashes, whole)} distinct reports in the preceding ${watchData.historyDays} days within ${watchData.reportRadius} m.`,
-      traffic: `${display(watch.vehicles)} vehicles per usable frame on a typical day · ${display(watch.cars)} cars and ${display(watch.trucks)} trucks per usable frame · ${percent(watch.truckShare)} truck share.`,
-      road_layout: `${display(watch.intersectionDensity)} intersections/km² · ${display(watch.roadDensity)} km of road/km² · road-class entropy ${display(watch.roadClassEntropy)} within ${display(watch.roadRadius, whole)} m.`,
-      road_restriction: `${whole.format(watch.restrictionHours)} of ${whole.format(watch.observedHours)} observed camera-hours affected by ${whole.format(watch.restrictions)} construction, closure or diversion ${watch.restrictions === 1 ? 'report' : 'reports'}. ${whole.format(watch.construction)} classified as construction.`,
-    };
-    const factors = element('div', null, 'watch-factors');
-    for (const [key, label] of Object.entries(watchFactors)) {
-      const factor = watch.factors[key];
-      const entry = element('div');
-      const heading = element('div', null, 'watch-factor-row');
-      const points = factor.points == null ? 'Unavailable' : `${display(factor.points)} / ${display(factor.weight)} pts`;
-      heading.append(element('strong', label), element('span', points, 'watch-factor-points'));
-      const meter = element('span', null, 'watch-meter');
-      meter.setAttribute('aria-hidden', 'true');
-      const fill = element('i');
-      fill.style.width = `${factor.score ?? 0}%`;
-      meter.append(fill);
-      entry.append(heading, meter, element('p', evidence[key], 'watch-factor-detail'));
-      factors.append(entry);
-    }
-    const note = `${whole.format(watch.usableFrames)} usable frames · ${display(watch.coverage, whole)}% factor coverage. Points shown are each factor’s contribution to the total score.`;
-    body.replaceChildren(result, factors, element('p', note, 'watch-source'));
-  }
-
-  function renderWatch() {
-    if (!watchData) return;
-    const scores = watchData.scores;
-    const ranked = [...cameras].sort((a, b) => (scores[b.id].score ?? -1) - (scores[a.id].score ?? -1) || Number(a.id) - Number(b.id));
-    watchCameras = ranked.filter((camera) => state.watchBand === 'all' || scores[camera.id].band === state.watchBand);
-    if (!watchCameras.some((camera) => camera.id === state.camera) && watchCameras.length) {
-      state.camera = watchCameras[0].id;
-    }
-    choices('map-camera', watchCameras.map((camera) => [camera.id, cameraLabel(camera)]), state.camera);
-    byId('map-camera').disabled = !watchCameras.length;
-    setText('watch-camera-count', whole.format(ranked.length));
-    setText('watch-history-heading', `${watchData.historyDays}-day crashes`);
-    const bandTotals = Object.values(scores).reduce((counts, score) => {
-      counts[score.band] = (counts[score.band] ?? 0) + 1;
-      return counts;
-    }, {});
-    statCards('watch-stats', ['high', 'medium', 'low'].map((band) => [`${watchBands[band]} priority`, bandTotals[band] ?? 0]));
-    pushRow('watch-table', watchCameras.length ? watchCameras.map((camera) => {
-      const score = scores[camera.id];
-      return {
-        cells: [tableLink(`CCTV ${camera.id}`, () => {
-          selectMapCamera(camera.id);
-          byId('watch-detail').scrollIntoView({ block: 'nearest' });
-        }), camera.name, display(score.score), priorityBadge(score.band),
-        display(score.crashes, whole), watchFactors[score.top] ?? '—'],
-        highlighted: camera.id === state.camera,
-      };
-    }) : [{ cells: ['No cameras in this priority group.'] }]);
-    const selected = watchCameras.find((camera) => camera.id === state.camera);
-    showWatchDetails(selected, selected ? scores[selected.id] : null);
-    if (selected) revealCamera();
-    updateMap();
-  }
-
-  async function updateWatch() {
-    if (!watchData) {
-      setText('watch-detail-body', 'Loading archived watch scores…');
-      updateMap();
-      try {
-        watchData = content[watchKey] ?? await loadData(watchKey);
-      } catch {
-        if (state.view === 'watch') {
-          setText('watch-detail-body', 'Watch scores could not be loaded. Reopen this tab to try again.');
-          setText('map-summary', 'Watch scores unavailable');
-        }
-        return;
-      }
-    }
-    if (state.view === 'watch') renderWatch();
-  }
-
-  byId('watch-band').addEventListener('change', (event) => {
-    state.watchBand = event.target.value;
-    renderWatch();
-  });
-
   const eventChart = byId('event-chart');
   let eventGraph = [];
   let eventPlot;
@@ -1272,7 +978,6 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       byCamera: new Map(), active: new Set(), started: new Set(), locations: [],
     }]));
     const coveredHours = new Set();
-    const typeNames = Object.assign({}, ...datasets.map((dataset) => dataset.typeNames));
     for (const dataset of datasets) {
       const observed = new Set();
       for (const [camera, timestamp, , , activeIds, startedIds, typeCodes] of dataset.rows) {
@@ -1308,7 +1013,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
         }, 0);
       }
     }
-    return { snapshots, typeNames, hours: availableHours.filter((hour) => coveredHours.has(hour)) };
+    return { snapshots, hours: availableHours.filter((hour) => coveredHours.has(hour)) };
   }
 
   function drawEventChart() {
@@ -1332,7 +1037,7 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
     }
   }
 
-  function renderEvents({ snapshots, typeNames }) {
+  function renderEvents({ snapshots }) {
     eventSnapshot = snapshots.get(state.hourlyHour);
     setText('event-caption', `Distinct event IDs across cameras · ${periodLabel()}`);
     eventGraph = availableHours.map((hour) => ({
@@ -1342,17 +1047,9 @@ function startExplorer({ cameras, days: availableDays, hours: availableHours, tr
       || b.started.size - a.started.size || b.density - a.density || Number(a.camera) - Number(b.camera));
     statCards('event-stats', [['Distinct active events', eventSnapshot.active.size], ['Distinct new events', eventSnapshot.started.size],
       ['Cameras with active events', rows.filter((row) => row.active.size > 0).length]]);
-    function typeLabels(codes) {
-      if (!codes.size) return '—';
-      const text = element('span');
-      const sorted = [...codes].sort((a, b) => Number(a) - Number(b));
-      text.textContent = sorted.map((code) => typeNames[code] ? `${typeNames[code][0]} (${code})` : `Type ${code}`).join(', ');
-      text.title = sorted.map((code) => typeNames[code]?.[1]).filter(Boolean).join(', ');
-      return text;
-    }
     pushRow('event-table', rows.length ? rows.map((row) => ({ cells: [
       tableLink(`CCTV ${row.camera}`, () => openCamera(row.camera)), row.active.size, row.started.size,
-      typeLabels(row.types), display(row.density, kdeNumber),
+      [...row.types].sort((a, b) => Number(a) - Number(b)).join(', ') || '—', display(row.density, kdeNumber),
     ], highlighted: row.camera === state.camera })) : [{ cells: ['No observed camera-hours'] }]);
     drawEventChart();
   }

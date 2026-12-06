@@ -113,11 +113,9 @@ PAGE_MARKUP = (
 )
 
 PAGE_SCRIPT = (
-    ("setText('frame-camera-title', camera.name);",
-     "setText('frame-camera-title', camera.location?.trim() || `CCTV ${camera.id}`);"),
     (
         '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n',
-        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.location?.trim() || "—"}`;\n'
+        '  const cameraLabel = (camera) => `CCTV ${camera.id} · ${camera.name}`;\n'
         '  const cameraTooltip = (camera) => {\n'
         '    const coordinates = [camera.lat, camera.lon].every(Number.isFinite)\n'
         '      ? ` · ${camera.lat.toFixed(5)}, ${camera.lon.toFixed(5)}` : "";\n'
@@ -168,10 +166,6 @@ def explorer_html(asset_versions: tuple[int, ...]) -> str:
     html = html.replace('<script src="app.js" defer></script>', "")
 
     catalog = (DIST / "data" / "catalog.js").read_text(encoding="utf-8")
-    catalog += """\nfor (const camera of window.CCTV_CATALOG.cameras) {
-  const location = String(camera.location || '').trim();
-  camera.name = camera.location = /[ก-๙]/u.test(location) ? location : `กล้อง CCTV ${camera.id}`;
-}"""
     app = (DIST / "app.js").read_text(encoding="utf-8")
     for original, updated in PAGE_SCRIPT:
         app = app.replace(original, updated, 1)
